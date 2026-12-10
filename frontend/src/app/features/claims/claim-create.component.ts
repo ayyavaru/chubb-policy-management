@@ -37,7 +37,7 @@ export class ClaimCreateComponent {
   documents: DocumentInput[] = [];
   submitting = false;
   problem: ApiProblem | null = null;
-  private idempotencyKey = crypto.random();
+  private idempotencyKey = crypto.randomUUID();
 
   get errors() { return this.eligibility?.violations.filter(v => v.severity === 'ERROR') ?? []; }
   get warnings() { return this.eligibility?.violations.filter(v => v.severity === 'WARNING') ?? []; }
