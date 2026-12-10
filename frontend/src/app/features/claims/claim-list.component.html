@@ -1,0 +1,84 @@
+<div class="page-head">
+  <div>
+    <div class="eyebrow">APAC · Claims operations</div>
+    <h1>Claims workbench</h1>
+    <p>Register claims and move them through verification, assessment, approval and settlement.</p>
+  </div>
+  @if (canRegister) {
+    <a class="primary" routerLink="/claims/new" style="text-decoration:none">Register claim</a>
+  }
+</div>
+
+@if (summary) {
+  <section class="stats">
+    <article><small>Total claims</small><strong>{{ summary.totalClaims | number }}</strong></article>
+    <article><small>Open</small><strong>{{ summary.openClaims | number }}</strong></article>
+    <article><small>Waiting for rework</small><strong>{{ reworkTotal | number }}</strong></article>
+    <article><small>Settled</small><strong>{{ (summary.countsByStatus['SETTLED'] || 0) | number }}</strong></article>
+  </section>
+}
+
+<section class="panel">
+  <div class="toolbar">
+    <div>
+      <h2>{{ myQueue ? 'My work queue' : 'All claims' }}</h2>
+      <p>{{ myQueue ? 'Claims waiting at a stage your role owns, including rework sent back to you.' : 'Every claim, any status.' }}</p>
+    </div>
+    <label class="toggle"><input type="checkbox" [(ngModel)]="myQueue" (change)="load(0)"> My queue only</label>
+  </div>
+
+  <div class="filters">
+    <input aria-label="Search claims" placeholder="Search claim number, policy number or claimant"
+           [(ngModel)]="search" (keyup.enter)="load(0)">
+    <select [(ngModel)]="stage" (change)="load(0)" aria-label="Stage">
+      <option value="">All stages</option>
+      @for (s of stages; track s) { <option [value]="s">{{ stageLabel(s) }}</option> }
+    </select>
+    <select [(ngModel)]="status" (change)="load(0)" aria-label="Status">
+      <option value="">All statuses</option>
+      @for (s of statuses; track s) { <option [value]="s">{{ statusLabel(s) }}</option> }
+    </select>
+    <button class="secondary" (click)="clear()">Clear</button>
+  </div>
+
+  @if (error) { <div class="error" role="alert">{{ error }}</div> }
+  @if (loading) {
+    <div class="empty">Loading claims…</div>
+  } @else {
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Claim</th><th>Policy</th><th>Claimant</th><th>Loss date</th><th>Claimed</th>
+            <th>Stage</th><th>Status</th><th>Rework</th><th>Updated</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (c of claims; track c.id) {
+            <tr class="clickable" (click)="open(c)" (keyup.enter)="open(c)" tabindex="0">
+              <td class="number">{{ c.claimNumber }}</td>
+              <td>{{ c.policyNumber }}</td>
+              <td>{{ c.claimantName }}</td>
+              <td>{{ c.lossDate | date: 'dd MMM yyyy' }}</td>
+              <td>{{ c.claimedAmount | currency: c.currency : 'symbol' : '1.0-0' }}</td>
+              <td>{{ stageLabel(c.currentStage) }}</td>
+              <td><span [class]="'status s-' + c.status.toLowerCase()">{{ statusLabel(c.status) }}</span></td>
+              <td>{{ c.reworkCount || '—' }}</td>
+              <td>{{ c.updatedAt | date: 'dd MMM, HH:mm' }}</td>
+            </tr>
+          } @empty {
+            <tr><td colspan="9" class="empty">{{ myQueue ? 'Nothing is waiting for your role.' : 'No claims match your filters.' }}</td></tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+
+  <footer class="pager">
+    <span>{{ total }} claims · Page {{ page + 1 }} of {{ totalPages || 1 }}</span>
+    <div class="btn-row">
+      <button class="secondary" [disabled]="page === 0" (click)="load(page - 1)">Previous</button>
+      <button class="secondary" [disabled]="page + 1 >= totalPages" (click)="load(page + 1)">Next</button>
+    </div>
+  </footer>
+</section>

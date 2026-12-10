@@ -1,0 +1,426 @@
+openapi: 3.0.3
+info:
+  title: Chubb APAC Policy & Claims Management API
+  version: 1.1.0
+  description: |
+    Policy search/review and the sequential claims workflow
+    (registration → document verification → assessment → approval → settlement).
+    Claims endpoints require `X-User-Id` and `X-User-Roles` headers locally; in production these come from the JWT.
+    Errors use RFC 7807 problem details with a stable `code` property.
+servers:
+  - url: http://localhost:8080
+
+x-shared:
+  # Shared response set for workflow actions (YAML anchor, reused by every action endpoint).
+  actionResponses: &actionResponses
+    '200': {description: Updated claim, content: {application/json: {schema: {$ref: '#/components/schemas/Claim'}}}}
+    '401': {description: Missing identity}
+    '403': {description: Role does not own stage / authority limit / four-eyes}
+    '404': {description: Claim not found}
+    '409': {description: 'Illegal transition for current status, or STALE_VERSION'}
+    '422': {description: Stage business rule failed}
+
+tags:
+  - name: Policies
+  - name: Claims
+
+paths:
+  # ------------------------------------------------------------------ policies
+  /api/v1/policies:
+    get:
+      tags: [Policies]
+      summary: List policies with pagination, sorting and filters
+      parameters:
+        - {in: query, name: search, schema: {type: string}}
+        - {in: query, name: status, schema: {$ref: '#/components/schemas/PolicyStatus'}}
+        - {in: query, name: lineOfBusiness, schema: {$ref: '#/components/schemas/LineOfBusiness'}}
+        - {in: query, name: region, schema: {type: string}}
+        - {in: query, name: flaggedForReview, schema: {type: boolean}}
+        - {in: query, name: page, schema: {type: integer, minimum: 0, default: 0}}
+        - {in: query, name: size, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {in: query, name: sortBy, schema: {type: string, default: policyNumber}}
+        - {in: query, name: sortDirection, schema: {type: string, enum: [asc, desc], default: asc}}
+      responses:
+        '200': {description: Page of policies}
+        '400': {$ref: '#/components/responses/Problem'}
+  /api/v1/policies/{id}:
+    get:
+      tags: [Policies]
+      summary: Get a policy by UUID
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Policy found}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/policies/flag:
+    patch:
+      tags: [Policies]
+      summary: Bulk flag policies for review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [policyIds]
+              properties:
+                policyIds: {type: array, minItems: 1, maxItems: 100, items: {type: string, format: uuid}}
+      responses:
+        '200': {description: Policies flagged}
+  /api/v1/policies/summary:
+    get:
+      tags: [Policies]
+      summary: Policy summary statistics
+      responses:
+        '200': {description: 'Counts by status, premium by line and expiring-soon count'}
+
+  # ------------------------------------------------------------------ claims: reference + creation
+  /api/v1/claims/workflow:
+    get:
+      tags: [Claims]
+      summary: Stage definitions, owner roles, statuses and reason codes
+      responses:
+        '200': {description: Workflow definition}
+  /api/v1/claims/eligibility:
+    post:
+      tags: [Claims]
+      summary: Validate a policy number and loss date (no side effects)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EligibilityRequest'}
+      responses:
+        '200':
+          description: Eligibility result (eligible=false lists ERROR violations)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EligibilityResponse'}
+  /api/v1/claims:
+    post:
+      tags: [Claims]
+      summary: Register a claim (CLAIM_INITIATOR)
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRoles'
+        - {in: header, name: Idempotency-Key, schema: {type: string, maxLength: 80}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateClaimRequest'}
+      responses:
+        '201':
+          description: Created — status PENDING_DOCUMENT_VERIFICATION
+          headers: {Location: {schema: {type: string}}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Claim'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+    get:
+      tags: [Claims]
+      summary: Search claims; myQueue=true returns claims waiting at stages the caller owns
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/UserRoles'
+        - {in: query, name: search, schema: {type: string}}
+        - {in: query, name: status, schema: {$ref: '#/components/schemas/ClaimStatus'}}
+        - {in: query, name: stage, schema: {$ref: '#/components/schemas/WorkflowStage'}}
+        - {in: query, name: myQueue, schema: {type: boolean, default: false}}
+        - {in: query, name: page, schema: {type: integer, minimum: 0, default: 0}}
+        - {in: query, name: size, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {in: query, name: sortBy, schema: {type: string, enum: [claimNumber, createdAt, updatedAt, lossDate, claimedAmount, status], default: updatedAt}}
+        - {in: query, name: sortDirection, schema: {type: string, enum: [asc, desc], default: desc}}
+      responses:
+        '200': {description: Page of claim summaries}
+  /api/v1/claims/summary:
+    get:
+      tags: [Claims]
+      summary: Counts by status and rework by stage
+      responses:
+        '200': {description: Summary}
+  /api/v1/claims/{id}:
+    get:
+      tags: [Claims]
+      summary: Claim detail including availableActions for the caller
+      parameters: [{$ref: '#/components/parameters/ClaimId'}, {$ref: '#/components/parameters/UserId'}, {$ref: '#/components/parameters/UserRoles'}]
+      responses:
+        '200': {description: Claim, content: {application/json: {schema: {$ref: '#/components/schemas/Claim'}}}}
+        '404': {$ref: '#/components/responses/Problem'}
+  /api/v1/claims/{id}/history:
+    get:
+      tags: [Claims]
+      summary: Audit trail of workflow actions, oldest first
+      parameters: [{$ref: '#/components/parameters/ClaimId'}]
+      responses:
+        '200': {description: History entries}
+
+  # ------------------------------------------------------------------ claims: sequential stages
+  /api/v1/claims/{id}/document-verification:
+    post:
+      tags: [Claims]
+      summary: DOCUMENT_VERIFIER — complete verification (all mandatory documents present)
+      parameters: [{$ref: '#/components/parameters/ClaimId'}, {$ref: '#/components/parameters/UserId'}, {$ref: '#/components/parameters/UserRoles'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/CommentAction'}}}
+      responses: *actionResponses
+  /api/v1/claims/{id}/assessment:
+    post:
+      tags: [Claims]
+      summary: CLAIMS_ASSESSOR — confirm coverage and set assessed amount (≤ claimed)
+      parameters: [{$ref: '#/components/parameters/ClaimId'}, {$ref: '#/components/parameters/UserId'}, {$ref: '#/components/parameters/UserRoles'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, assessedAmount, coverageConfirmed]
+              properties:
+                expectedVersion: {type: integer, format: int64}
+                assessedAmount: {type: number, minimum: 0}
+                coverageConfirmed: {type: boolean}
+                comment: {type: string, maxLength: 2000}
+      responses: *actionResponses
+  /api/v1/claims/{id}/approval:
+    post:
+      tags: [Claims]
+      summary: CLAIMS_APPROVER (≤ authority limit) / CLAIMS_MANAGER — approve (≤ assessed)
+      parameters: [{$ref: '#/components/parameters/ClaimId'}, {$ref: '#/components/parameters/UserId'}, {$ref: '#/components/parameters/UserRoles'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, approvedAmount]
+              properties:
+                expectedVersion: {type: integer, format: int64}
+                approvedAmount: {type: number, minimum: 0}
+                comment: {type: string, maxLength: 2000}
+      responses: *actionResponses
+  /api/v1/claims/{id}/settlement:
+    post:
+      tags: [Claims]
+      summary: FINANCE_OFFICER — record payment (amount = approved)
+      parameters: [{$ref: '#/components/parameters/ClaimId'}, {$ref: '#/components/parameters/UserId'}, {$ref: '#/components/parameters/UserRoles'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, settledAmount, paymentReference]
+              properties:
+                expectedVersion: {type: integer, format: int64}
+                settledAmount: {type: number, minimum: 0}
+                paymentReference: {type: string, maxLength: 60}
+                paymentDate: {type: string, format: date}
+                comment: {type: string, maxLength: 2000}
+      responses: *actionResponses
+
+  # ------------------------------------------------------------------ claims: rework / rejection / resubmission
+  /api/v1/claims/{id}/rework:
+    post:
+      tags: [Claims]
+      summary: Current stage owner — return to an earlier stage
+      parameters: [{$ref: '#/components/parameters/ClaimId'}, {$ref: '#/components/parameters/UserId'}, {$ref: '#/components/parameters/UserRoles'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, targetStage, reason, comment]
+              properties:
+                expectedVersion: {type: integer, format: int64}
+                targetStage: {$ref: '#/components/schemas/WorkflowStage'}
+                reason: {type: string, enum: [MISSING_DOCUMENTS, ILLEGIBLE_DOCUMENTS, INCORRECT_CLAIM_DETAILS, ASSESSMENT_QUERY, AMOUNT_DISCREPANCY, INVALID_PAYEE_DETAILS, OTHER]}
+                comment: {type: string, maxLength: 2000}
+      responses: *actionResponses
+  /api/v1/claims/{id}/rejection:
+    post:
+      tags: [Claims]
+      summary: Owner of DOCUMENT_VERIFICATION / ASSESSMENT / APPROVAL — reject (terminal)
+      parameters: [{$ref: '#/components/parameters/ClaimId'}, {$ref: '#/components/parameters/UserId'}, {$ref: '#/components/parameters/UserRoles'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, reason, comment]
+              properties:
+                expectedVersion: {type: integer, format: int64}
+                reason: {type: string, enum: [LOSS_NOT_COVERED, POLICY_EXCLUSION_APPLIES, LATE_NOTIFICATION, INSUFFICIENT_EVIDENCE, SUSPECTED_FRAUD, DUPLICATE_CLAIM, OTHER]}
+                comment: {type: string, maxLength: 2000}
+      responses: *actionResponses
+  /api/v1/claims/{id}/resubmission:
+    post:
+      tags: [Claims]
+      summary: CLAIM_INITIATOR — resubmit a claim returned to REGISTRATION
+      parameters: [{$ref: '#/components/parameters/ClaimId'}, {$ref: '#/components/parameters/UserId'}, {$ref: '#/components/parameters/UserRoles'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, comment]
+              properties:
+                expectedVersion: {type: integer, format: int64}
+                details: {$ref: '#/components/schemas/ClaimDetails'}
+                documents: {type: array, items: {$ref: '#/components/schemas/DocumentInput'}}
+                comment: {type: string, maxLength: 2000}
+      responses: *actionResponses
+  /api/v1/claims/{id}/withdrawal:
+    post:
+      tags: [Claims]
+      summary: CLAIM_INITIATOR — withdraw before settlement (terminal)
+      parameters: [{$ref: '#/components/parameters/ClaimId'}, {$ref: '#/components/parameters/UserId'}, {$ref: '#/components/parameters/UserRoles'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RequiredCommentAction'}}}
+      responses: *actionResponses
+  /api/v1/claims/{id}/reopen:
+    post:
+      tags: [Claims]
+      summary: CLAIMS_MANAGER — reopen a rejected claim on appeal (within 30 days)
+      parameters: [{$ref: '#/components/parameters/ClaimId'}, {$ref: '#/components/parameters/UserId'}, {$ref: '#/components/parameters/UserRoles'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RequiredCommentAction'}}}
+      responses: *actionResponses
+
+components:
+  parameters:
+    ClaimId: {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    UserId: {in: header, name: X-User-Id, required: true, schema: {type: string}}
+    UserRoles: {in: header, name: X-User-Roles, required: true, schema: {type: string, example: CLAIMS_ASSESSOR}}
+
+  responses:
+    Problem:
+      description: RFC 7807 problem
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+
+  schemas:
+    PolicyStatus: {type: string, enum: [ACTIVE, EXPIRED, PENDING, CANCELLED]}
+    LineOfBusiness: {type: string, enum: [PROPERTY, CASUALTY, ABH, MARINE]}
+    WorkflowStage: {type: string, enum: [REGISTRATION, DOCUMENT_VERIFICATION, ASSESSMENT, APPROVAL, SETTLEMENT]}
+    ClaimStatus:
+      type: string
+      enum: [PENDING_DOCUMENT_VERIFICATION, PENDING_ASSESSMENT, PENDING_APPROVAL, PENDING_SETTLEMENT, REWORK_REQUIRED, SETTLED, REJECTED, WITHDRAWN]
+    ClaimAction: {type: string, enum: [SUBMIT, COMPLETE_STAGE, RETURN_FOR_REWORK, RESUBMIT, REJECT, WITHDRAW, REOPEN]}
+    DocumentType:
+      type: string
+      enum: [CLAIM_FORM, PHOTOGRAPHS, REPAIR_ESTIMATE, POLICE_REPORT, INCIDENT_REPORT, MEDICAL_REPORT, MEDICAL_INVOICE, BILL_OF_LADING, SURVEY_REPORT, COMMERCIAL_INVOICE, BANK_DETAILS, OTHER]
+    Problem:
+      type: object
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        code: {type: string, example: REWORK_LIMIT_REACHED}
+        timestamp: {type: string, format: date-time}
+        violations: {type: array, items: {$ref: '#/components/schemas/EligibilityViolation'}}
+        fieldErrors: {type: object, additionalProperties: {type: string}}
+    EligibilityRequest:
+      type: object
+      required: [policyNumber, lossDate]
+      properties:
+        policyNumber: {type: string, example: POL-2026-000001}
+        lossDate: {type: string, format: date}
+        claimedAmount: {type: number}
+        currency: {type: string, example: SGD}
+    EligibilityViolation:
+      type: object
+      properties:
+        code: {type: string, example: LOSS_OUTSIDE_COVERAGE_PERIOD}
+        severity: {type: string, enum: [ERROR, WARNING]}
+        message: {type: string}
+    EligibilityResponse:
+      type: object
+      properties:
+        eligible: {type: boolean}
+        policy:
+          type: object
+          nullable: true
+          properties:
+            policyId: {type: string, format: uuid}
+            policyNumber: {type: string}
+            policyholderName: {type: string}
+            lineOfBusiness: {type: string}
+            status: {type: string}
+            currency: {type: string}
+            effectiveDate: {type: string, format: date}
+            expiryDate: {type: string, format: date}
+            mandatoryDocuments: {type: array, items: {$ref: '#/components/schemas/DocumentType'}}
+        violations: {type: array, items: {$ref: '#/components/schemas/EligibilityViolation'}}
+    ClaimDetails:
+      type: object
+      required: [claimantName, lossDate, lossCause, lossDescription, claimedAmount, currency]
+      properties:
+        claimantName: {type: string, maxLength: 160}
+        claimantEmail: {type: string, format: email}
+        lossDate: {type: string, format: date}
+        lossCause: {type: string, maxLength: 60}
+        lossDescription: {type: string, minLength: 10, maxLength: 4000}
+        lossLocation: {type: string, maxLength: 200}
+        claimedAmount: {type: number, exclusiveMinimum: true, minimum: 0}
+        currency: {type: string, pattern: '^[A-Za-z]{3}$'}
+    DocumentInput:
+      type: object
+      required: [documentType, fileName, storageReference]
+      properties:
+        documentType: {$ref: '#/components/schemas/DocumentType'}
+        fileName: {type: string, maxLength: 200}
+        storageReference: {type: string, maxLength: 500}
+    CreateClaimRequest:
+      type: object
+      required: [policyNumber, details]
+      properties:
+        policyNumber: {type: string}
+        details: {$ref: '#/components/schemas/ClaimDetails'}
+        documents: {type: array, maxItems: 30, items: {$ref: '#/components/schemas/DocumentInput'}}
+    CommentAction:
+      type: object
+      required: [expectedVersion]
+      properties:
+        expectedVersion: {type: integer, format: int64}
+        comment: {type: string, maxLength: 2000}
+    RequiredCommentAction:
+      type: object
+      required: [expectedVersion, comment]
+      properties:
+        expectedVersion: {type: integer, format: int64}
+        comment: {type: string, maxLength: 2000}
+    Claim:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        claimNumber: {type: string, example: CLM-2026-000001}
+        policyNumber: {type: string}
+        lineOfBusiness: {type: string}
+        claimantName: {type: string}
+        lossDate: {type: string, format: date}
+        claimedAmount: {type: number}
+        assessedAmount: {type: number, nullable: true}
+        approvedAmount: {type: number, nullable: true}
+        settledAmount: {type: number, nullable: true}
+        currency: {type: string}
+        status: {$ref: '#/components/schemas/ClaimStatus'}
+        currentStage: {$ref: '#/components/schemas/WorkflowStage'}
+        reworkRequestedFrom: {$ref: '#/components/schemas/WorkflowStage'}
+        reworkCount: {type: integer}
+        lastReasonCode: {type: string}
+        lastComment: {type: string}
+        eligibilityWarnings: {type: array, items: {type: string}}
+        missingDocuments: {type: array, items: {$ref: '#/components/schemas/DocumentType'}}
+        availableActions: {type: array, items: {$ref: '#/components/schemas/ClaimAction'}}
+        reworkTargets: {type: array, items: {$ref: '#/components/schemas/WorkflowStage'}}
+        version: {type: integer, format: int64}

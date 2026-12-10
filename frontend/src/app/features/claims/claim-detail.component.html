@@ -1,0 +1,188 @@
+<div class="page-head">
+  <div>
+    <div class="eyebrow"><a routerLink="/claims">Claims</a> · Detail</div>
+    <h1>{{ claim?.claimNumber ?? 'Loading…' }}</h1>
+    @if (claim) {
+      <p>Policy {{ claim.policyNumber }} · {{ claim.lineOfBusiness }} · registered by {{ claim.createdBy }}
+        on {{ claim.createdAt | date: 'dd MMM yyyy, HH:mm' }}</p>
+    }
+  </div>
+  @if (claim) { <span [class]="'status s-' + claim.status.toLowerCase()">{{ statusLabel(claim.status) }}</span> }
+</div>
+
+@if (problem && !claim) { <div class="error" role="alert">{{ problem.detail }}</div> }
+
+@if (claim) {
+  <section class="panel">
+    <div class="stepper" aria-label="Workflow progress">
+      @for (s of stages; track s) {
+        <div [class]="stepClass(s)"><b>{{ stageLabel(s) }}</b>
+          @if (s === claim.currentStage && claim.status === 'REWORK_REQUIRED') { Rework (from {{ stageLabel(claim.reworkRequestedFrom) }}) }
+          @else if (s === claim.currentStage && !claim.closedAt) { Waiting }
+        </div>
+      }
+      <div [class]="closedStepClass"><b>Closed</b>{{ claim.closedAt ? (claim.closedAt | date: 'dd MMM yyyy') : '' }}</div>
+    </div>
+    @if (claim.status === 'REWORK_REQUIRED') {
+      <div class="warning" style="margin:16px 0 0">
+        <b>Returned to {{ stageLabel(claim.currentStage) }}</b> by {{ stageLabel(claim.reworkRequestedFrom) }}
+        — {{ label(claim.lastReasonCode) }}: {{ claim.lastComment }}
+        <div class="muted">Rework cycle {{ claim.reworkCount }} of {{ claim.maxReworkCycles }}.
+          @if (claim.currentStage === 'REGISTRATION') { The initiator corrects and resubmits; every later stage runs again. }
+          @else { The {{ stageLabel(claim.currentStage) }} owner redoes this stage; the claim then continues forward. }
+        </div>
+      </div>
+    }
+    @if (claim.status === 'REJECTED') {
+      <div class="error" style="margin:16px 0 0"><b>Rejected</b> — {{ label(claim.lastReasonCode) }}: {{ claim.lastComment }}</div>
+    }
+  </section>
+
+  <div class="grid-2">
+    <div>
+      <section class="panel">
+        <h3>Claim</h3>
+        <dl class="facts">
+          <dt>Claimant</dt><dd>{{ claim.claimantName }} @if (claim.claimantEmail) { · {{ claim.claimantEmail }} }</dd>
+          <dt>Date of loss</dt><dd>{{ claim.lossDate | date: 'dd MMM yyyy' }} (reported {{ claim.reportedDate | date: 'dd MMM yyyy' }})</dd>
+          <dt>Cause</dt><dd>{{ label(claim.lossCause) }} @if (claim.lossLocation) { · {{ claim.lossLocation }} }</dd>
+          <dt>Description</dt><dd style="white-space:pre-wrap">{{ claim.lossDescription }}</dd>
+          <dt>Claimed</dt><dd>{{ claim.claimedAmount | currency: claim.currency }}</dd>
+          <dt>Assessed</dt><dd>{{ claim.assessedAmount != null ? (claim.assessedAmount | currency: claim.currency) : '—' }}</dd>
+          <dt>Approved</dt><dd>{{ claim.approvedAmount != null ? (claim.approvedAmount | currency: claim.currency) : '—' }}</dd>
+          <dt>Settled</dt><dd>{{ claim.settledAmount != null ? (claim.settledAmount | currency: claim.currency) + ' · ' + claim.paymentReference : '—' }}</dd>
+          @if (claim.eligibilityWarnings.length) {
+            <dt>Eligibility warnings</dt>
+            <dd>@for (w of claim.eligibilityWarnings; track w) { <span class="pill bad">{{ label(w) }}</span> }</dd>
+          }
+        </dl>
+      </section>
+
+      <section class="panel">
+        <h3>Documents</h3>
+        @if (claim.missingDocuments.length) {
+          <div class="warning">Missing mandatory:
+            @for (d of claim.missingDocuments; track d) { <span class="pill bad">{{ label(d) }}</span> }
+          </div>
+        }
+        <ul class="doc-list">
+          @for (d of claim.documents; track d.id) {
+            <li><span><b>{{ label(d.documentType) }}</b> · {{ d.fileName }}</span>
+              <span>@if (d.verified) { <span class="pill ok">Verified by {{ d.verifiedBy }}</span> } @else { <span class="pill">Unverified</span> }</span></li>
+          } @empty { <li class="muted">No documents uploaded.</li> }
+        </ul>
+      </section>
+
+      <section class="panel">
+        <h3>History</h3>
+        <ul class="timeline">
+          @for (h of history; track h.sequenceNo) {
+            <li [class]="'t-' + h.action.toLowerCase()">
+              <b>{{ label(h.action) }}</b> — {{ statusLabel(h.toStatus) }} at {{ stageLabel(h.toStage) }}
+              <small>{{ h.occurredAt | date: 'dd MMM yyyy, HH:mm' }} · {{ h.actorId }} ({{ h.actorRoles }})
+                @if (h.reasonCode) { · {{ label(h.reasonCode) }} } @if (h.amount != null) { · {{ h.amount | number: '1.2-2' }} }</small>
+              @if (h.comment) { <p>{{ h.comment }}</p> }
+            </li>
+          }
+        </ul>
+      </section>
+    </div>
+
+    <section class="panel">
+      <h3>Actions for {{ persona.current().name }}</h3>
+      @if (!actions.length) {
+        <p class="muted">
+          @if (claim.closedAt) { This claim is closed. }
+          @else { Waiting for {{ stageLabel(claim.currentStage) }} — your role has no action at this stage. }
+        </p>
+      }
+      <div class="action-tabs">
+        @for (a of actions; track a) {
+          <button type="button" [class.sel]="panel === a" (click)="openPanel(a)">{{ actionLabel(a) }}</button>
+        }
+      </div>
+
+      @if (panel) {
+        <form class="stack" (ngSubmit)="submitPanel()" #af="ngForm">
+          @switch (panel) {
+            @case ('COMPLETE_STAGE') {
+              @switch (claim.currentStage) {
+                @case ('DOCUMENT_VERIFICATION') {
+                  <p class="muted">Confirms all mandatory documents for {{ claim.lineOfBusiness }} are present and legible.</p>
+                }
+                @case ('ASSESSMENT') {
+                  <label class="field">Assessed amount ({{ claim.currency }})
+                    <input name="amount" type="number" min="0" step="0.01" [max]="claim.claimedAmount" [(ngModel)]="form.amount" required></label>
+                  <label class="check"><input type="checkbox" name="cov" [(ngModel)]="form.coverageConfirmed"> Coverage confirmed under the policy wording</label>
+                }
+                @case ('APPROVAL') {
+                  <label class="field">Approved amount ({{ claim.currency }}) — up to assessed {{ claim.assessedAmount | number: '1.2-2' }}
+                    <input name="amount" type="number" min="0" step="0.01" [max]="claim.assessedAmount ?? 0" [(ngModel)]="form.amount" required></label>
+                  @if (exceedsAuthority) { <div class="warning">Above the {{ workflow?.approvalAuthorityLimit | number }} authority limit — a claims manager must approve.</div> }
+                }
+                @case ('SETTLEMENT') {
+                  <label class="field">Settled amount ({{ claim.currency }})<input name="amount" type="number" [(ngModel)]="form.amount" readonly></label>
+                  <label class="field">Payment reference<input name="pref" [(ngModel)]="form.paymentReference" required maxlength="60"></label>
+                  <label class="field">Payment date<input name="pdate" type="date" [(ngModel)]="form.paymentDate"></label>
+                }
+              }
+              <label class="field">Comment<textarea name="comment" [(ngModel)]="form.comment" maxlength="2000"></textarea></label>
+            }
+            @case ('RETURN_FOR_REWORK') {
+              <label class="field">Send back to
+                <select name="target" [(ngModel)]="form.targetStage">
+                  @for (t of claim.reworkTargets; track t) { <option [value]="t">{{ stageLabel(t) }}</option> }
+                </select></label>
+              <label class="field">Reason
+                <select name="reason" [(ngModel)]="form.reason" required>
+                  <option value="" disabled>Select…</option>
+                  @for (r of workflow?.reworkReasons ?? []; track r) { <option [value]="r">{{ label(r) }}</option> }
+                </select></label>
+              <label class="field">What must be corrected<textarea name="comment" [(ngModel)]="form.comment" required maxlength="2000"></textarea></label>
+              <p class="muted">Cycle {{ claim.reworkCount + 1 }} of {{ claim.maxReworkCycles }}. Stages after the target run again.</p>
+            }
+            @case ('REJECT') {
+              <label class="field">Rejection reason
+                <select name="reason" [(ngModel)]="form.reason" required>
+                  <option value="" disabled>Select…</option>
+                  @for (r of workflow?.rejectionReasons ?? []; track r) { <option [value]="r">{{ label(r) }}</option> }
+                </select></label>
+              <label class="field">Rationale (used in the decline letter)<textarea name="comment" [(ngModel)]="form.comment" required maxlength="2000"></textarea></label>
+              <p class="muted">Rejection closes the claim. A claims manager can reopen it on appeal within 30 days.</p>
+            }
+            @case ('RESUBMIT') {
+              <label class="check"><input type="checkbox" name="edit" [(ngModel)]="form.editDetails"> Correct claim details</label>
+              @if (form.editDetails) {
+                <label class="field">Claimed amount ({{ claim.currency }})<input name="amount" type="number" min="0.01" step="0.01" [(ngModel)]="form.amount" required></label>
+                <label class="field">Description<textarea name="desc" [(ngModel)]="form.lossDescription" required minlength="10"></textarea></label>
+              }
+              <div><b class="muted">Add documents</b>
+                <app-document-picker [mandatory]="claim.missingDocuments" (documentsChange)="onDocuments($event)" /></div>
+              <label class="field">What was corrected<textarea name="comment" [(ngModel)]="form.comment" required maxlength="2000"></textarea></label>
+            }
+            @case ('WITHDRAW') {
+              <label class="field">Reason for withdrawal<textarea name="comment" [(ngModel)]="form.comment" required maxlength="2000"></textarea></label>
+            }
+            @case ('REOPEN') {
+              <label class="field">Appeal grounds<textarea name="comment" [(ngModel)]="form.comment" required maxlength="2000"></textarea></label>
+              <p class="muted">The claim returns to registration for new evidence, then re-runs every stage.</p>
+            }
+          }
+
+          @if (problem) {
+            <div class="error" role="alert"><b>{{ label(problem.code) }}</b> — {{ problem.detail }}
+              @if (problem.fieldErrors) { <ul>@for (e of problem.fieldErrors | keyvalue; track e.key) { <li>{{ e.key }}: {{ e.value }}</li> }</ul> }
+            </div>
+          }
+          <div class="btn-row">
+            <button [class]="panel === 'REJECT' || panel === 'WITHDRAW' ? 'danger' : 'primary'" [disabled]="af.invalid || busy">
+              {{ busy ? 'Saving…' : actionLabel(panel) }}</button>
+            <button type="button" class="secondary" (click)="panel = null">Cancel</button>
+          </div>
+        </form>
+      }
+    </section>
+  </div>
+}
+
+@if (notice) { <div class="toast" role="status">{{ notice }}</div> }

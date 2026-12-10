@@ -1,0 +1,88 @@
+<div class="page-head">
+  <div>
+    <div class="eyebrow"><a routerLink="/claims">Claims</a> · Register</div>
+    <h1>Register a claim</h1>
+    <p>Validate the policy first. Only eligible policies can proceed to the claim form.</p>
+  </div>
+</div>
+
+<section class="panel">
+  <h2>1 · Policy validation</h2>
+  <p class="muted">Policy number format POL-YYYY-NNNNNN. The loss must fall within the cover period of a policy in force.</p>
+  <form class="filters" style="margin-top:14px" (ngSubmit)="checkPolicy()">
+    <input name="policyNumber" placeholder="e.g. POL-2026-000001" [(ngModel)]="policyNumber" required
+           [disabled]="!!eligibility?.eligible" aria-label="Policy number">
+    <input name="lossDate" type="date" [(ngModel)]="lossDate" [max]="today" required
+           [disabled]="!!eligibility?.eligible" aria-label="Date of loss">
+    @if (eligibility?.eligible) {
+      <button type="button" class="secondary" (click)="resetPolicy()">Change policy</button>
+    } @else {
+      <button class="primary" [disabled]="!policyNumber || !lossDate || checking">{{ checking ? 'Checking…' : 'Validate policy' }}</button>
+    }
+  </form>
+
+  @if (eligibility && errors.length) {
+    <div class="error" role="alert"><b>Not eligible</b>
+      <ul>@for (v of errors; track v.code) { <li><b>{{ label(v.code) }}</b> — {{ v.message }}</li> }</ul>
+    </div>
+  }
+  @if (eligibility && warnings.length) {
+    <div class="warning"><b>Warnings</b> (recorded on the claim for the assessor)
+      <ul>@for (v of warnings; track v.code) { <li><b>{{ label(v.code) }}</b> — {{ v.message }}</li> }</ul>
+    </div>
+  }
+  @if (eligibility?.eligible && eligibility?.policy) {
+    <div class="success">Policy is eligible.</div>
+    <dl class="facts">
+      <dt>Policyholder</dt><dd>{{ eligibility!.policy!.policyholderName }}</dd>
+      <dt>Line of business</dt><dd>{{ eligibility!.policy!.lineOfBusiness }}</dd>
+      <dt>Status</dt><dd>{{ eligibility!.policy!.status }}</dd>
+      <dt>Cover period</dt><dd>{{ eligibility!.policy!.effectiveDate | date: 'dd MMM yyyy' }} – {{ eligibility!.policy!.expiryDate | date: 'dd MMM yyyy' }}</dd>
+      <dt>Currency</dt><dd>{{ eligibility!.policy!.currency }}</dd>
+    </dl>
+  }
+</section>
+
+@if (eligibility?.eligible) {
+  <form (ngSubmit)="submit()" #f="ngForm">
+    <section class="panel">
+      <h2>2 · Claim details</h2>
+      <div class="form-grid" style="margin-top:14px">
+        <label class="field">Claimant name<input name="claimantName" [(ngModel)]="details.claimantName" required maxlength="160"></label>
+        <label class="field">Claimant email<input name="claimantEmail" type="email" [(ngModel)]="details.claimantEmail" email></label>
+        <label class="field">Cause of loss
+          <select name="lossCause" [(ngModel)]="details.lossCause">
+            @for (c of lossCauses; track c) { <option [value]="c">{{ label(c) }}</option> }
+          </select>
+        </label>
+        <label class="field">Location of loss<input name="lossLocation" [(ngModel)]="details.lossLocation" maxlength="200"></label>
+        <label class="field">Claimed amount ({{ details.currency }})
+          <input name="claimedAmount" type="number" min="0.01" step="0.01" [(ngModel)]="details.claimedAmount" required>
+        </label>
+        <label class="field">Date of loss<input name="lossDateRo" [value]="details.lossDate" disabled></label>
+        <label class="field wide">Description of loss (min 10 characters)
+          <textarea name="lossDescription" [(ngModel)]="details.lossDescription" required minlength="10" maxlength="4000"></textarea>
+        </label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>3 · Supporting documents</h2>
+      <p class="muted">Mandatory for {{ eligibility!.policy!.lineOfBusiness }}. Missing documents will be sent back by the document verifier.</p>
+      <app-document-picker [mandatory]="eligibility!.policy!.mandatoryDocuments" (documentsChange)="documents = $event" />
+    </section>
+
+    @if (problem) {
+      <div class="error" role="alert">{{ problem.detail }}
+        @if (problem.violations?.length) { <ul>@for (v of problem.violations; track v.code) { <li>{{ v.message }}</li> }</ul> }
+        @if (problem.fieldErrors) { <ul>@for (e of problem.fieldErrors | keyvalue; track e.key) { <li>{{ e.key }}: {{ e.value }}</li> }</ul> }
+      </div>
+    }
+    <div class="btn-row">
+      <button class="primary" [disabled]="f.invalid || submitting || details.claimedAmount <= 0">{{ submitting ? 'Submitting…' : 'Submit claim' }}</button>
+      <a class="secondary" routerLink="/claims" style="text-decoration:none">Cancel</a>
+    </div>
+  </form>
+}
+
+@if (problem && !eligibility) { <div class="error" role="alert">{{ problem.detail }}</div> }

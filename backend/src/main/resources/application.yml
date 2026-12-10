@@ -1,0 +1,88 @@
+spring:
+  application:
+    name: chubb-policy-management
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/chubb_policies}
+    username: ${DB_USERNAME:chubb}
+    password: ${DB_PASSWORD:chubb_local_password}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+  cache:
+    type: caffeine
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+
+server:
+  port: ${SERVER_PORT:8080}
+  compression:
+    enabled: true
+
+claims:
+  workflow:
+    max-rework-cycles: ${CLAIMS_MAX_REWORK_CYCLES:3}
+    approval-authority-limit: ${CLAIMS_APPROVAL_AUTHORITY_LIMIT:500000}
+    reopen-window-days: 30
+    stage-sla:
+      REGISTRATION: PT24H
+      DOCUMENT_VERIFICATION: PT24H
+      ASSESSMENT: PT72H
+      APPROVAL: PT24H
+      SETTLEMENT: PT48H
+  eligibility:
+    late-notification-days: 30
+    post-expiry-reporting-days: 90
+  events:
+    # false: events are written to the outbox and logged by the relay (no broker needed).
+    kafka-enabled: ${CLAIMS_KAFKA_ENABLED:false}
+    lifecycle-topic: chubb.claims.lifecycle.v1
+    work-item-topic: chubb.claims.work-items.v1
+    relay-interval: PT2S
+    relay-batch-size: 100
+    relay-max-attempts: 10
+    topic-partitions: 3
+    topic-replicas: 1
+
+app:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    com.chubb.policy: INFO
+    org.hibernate.SQL: WARN
